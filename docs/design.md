@@ -113,9 +113,9 @@ Planned changes to the fork:
 1. **Remove `wake`'s refusal.** Today `memo wake` exits 1 when a summary it
    needs isn't built yet. The fork renders that node from its children (or
    "not compressed yet") and hands the nap work over after the read.
-2. **Point the installer at this fork.** `install.sh` (lines 5, 17) and
-   `README.md` (line 10) download from `VictorTaelin/OptMem`; change them to
-   `AJSuddu15243/Optimus` or installs keep getting stock `memo`.
+2. **Point the installer at this fork.** `install.sh` (lines 5, 17)
+   downloads from `VictorTaelin/OptMem`; change it to `AJSuddu15243/Optimus`
+   or installs keep getting stock `memo`.
 
 ## Pinned
 
