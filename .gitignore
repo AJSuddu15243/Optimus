@@ -1,3 +1,4 @@
 .DS_Store
 project_details/
 ship.sh
+__pycache__/
