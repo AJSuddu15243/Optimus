@@ -153,7 +153,13 @@ def cover(T, budget):
 # ---------------------------------------------------------------- store
 
 def memory_dir():
-    return os.path.expanduser(os.environ.get("MEMORY_DIR") or "~/.optmem/memory")
+    d = os.path.expanduser(os.environ.get("MEMORY_DIR") or "~/.optmem/memory")
+    # A personal store is writable even in excluded chats. Never let a
+    # MEMORY_DIR override turn that write into a publication or bypass --from.
+    if is_mirror(d) or is_pulled(d):
+        die("MEMORY_DIR must point to a personal memory, not a team store. "
+            "Use --to or --from to select a team store.")
+    return d
 
 
 def home():
@@ -197,17 +203,18 @@ def overrides(d):
     p = os.path.join(d, "config")
     if not os.path.exists(p):
         return out
-    for n, line in enumerate(open(p, encoding="utf-8"), 1):
-        line = line.split("#")[0].strip()
-        if "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        k, v = k.strip().upper(), v.strip()
-        where = "%s line %d: " % (pretty(p), n)
-        if k not in KNOBS:
-            die("%s%s is not a size. Delete the line, or name one of: %s."
-                % (where, k, ", ".join(KNOBS)))
-        out[k] = size(k, v, where)
+    with open(p, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.split("#")[0].strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k, v = k.strip().upper(), v.strip()
+            where = "%s line %d: " % (pretty(p), n)
+            if k not in KNOBS:
+                die("%s%s is not a size. Delete the line, or name one of: %s."
+                    % (where, k, ", ".join(KNOBS)))
+            out[k] = size(k, v, where)
     return out
 
 
@@ -661,11 +668,7 @@ def cmd_wake(d, args):
             lines.append("#%d %s %s" % log_get(d, lo))
         else:
             s = tree_get(d, lo, hi)
-            if s is None and pulled:
-                lines.append("#%d-%d not compressed yet (zoom %d-%d)"
-                             % (lo, hi - 1, lo, hi - 1))
-                continue
-            if s is None and pending_count(d, T):
+            if s is None and (pulled or pending_count(d, T)):
                 s = ("not compressed yet (open with: %s zoom %d-%d)"
                      % (ME, lo, hi - 1))
             if s is None:
@@ -1232,10 +1235,23 @@ def sync_add(args):
             "<device>" % ME)
     dest, url, key, team, device = args
     check_dest(dest)
-    u = urllib.parse.urlsplit(url)
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        die("Invalid project URL.")
     if not (u.scheme == "https" and u.hostname
             or u.scheme == "http" and u.hostname == "127.0.0.1"):
         die("The URL must be https:// (http:// only for 127.0.0.1).")
+    try:
+        port = u.port
+    except ValueError:
+        die("Invalid project URL port.")
+    if (u.username is not None or u.path not in ("", "/") or u.query or u.fragment
+            or port == 0 or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", u.netloc)
+            or has_ctrl(url)):
+        die("Use the project origin only, without credentials, path, query or fragment.")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", key):
+        die("Invalid publishable key.")
     if secret_key(key):
         die("That is a secret key: it bypasses every team rule. Use the "
             "project's publishable (anon) key.")
@@ -1277,7 +1293,10 @@ def sync_login(args):
                  {"type": "email", "email": email, "token": args[2]})
     if s != 200 or not isinstance(out, dict) or not out.get("access_token"):
         die("The code was refused: %s" % errmsg(s, out))
-    save_auth(auth_file(remote), out, email)
+    p = auth_file(remote)
+    os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+    with locked(os.path.dirname(p), ".auth"):
+        save_auth(p, out, email)
     print("Signed in as %s." % clean(email))
 
 
@@ -1361,6 +1380,17 @@ def push_once(m, remote):
                       "resolution=ignore-duplicates,return=minimal")
         if s >= 300:
             raise Stuck("stuck: %s" % errmsg(s, out))
+        # ON CONFLICT DO NOTHING also succeeds if the id already belongs to
+        # another team. RLS allows a member of both teams to write to either
+        # of their own trees, so check the immutable binding before any notes.
+        s, out = call(remote, "GET", "/rest/v1/trees?select=id,team_id&id=eq.%s"
+                      % remote["tree"])
+        if s >= 300:
+            raise Stuck("stuck: %s" % errmsg(s, out))
+        if (not isinstance(out, list) or len(out) != 1 or not isinstance(out[0], dict)
+                or out[0].get("id") != remote["tree"]
+                or out[0].get("team_id") != remote["team"]):
+            raise Stuck("stuck: cannot confirm this tree belongs to the configured team")
         for name, p, size, rec in queue(m):
             while True:
                 rows, hi = claim(m, name, p, size, rec)
@@ -1456,6 +1486,7 @@ def pull_tree(remote, tree, d):
 
 
 def pull(dest):
+    read_scope(dest)
     m, remote = remote_of(dest)
     s, trees = call(remote, "GET", "/rest/v1/trees?select=id,owner_email,device"
                     "&team_id=eq.%s&order=created_at" % remote["team"])
@@ -1481,7 +1512,7 @@ def pull(dest):
         new = pull_tree(remote, tree, d)
         seen += 1
         print("%s: %s, %s new. Read: %s --from %s/%s wake"
-              % (who, plural(log_len(d), "note"), new, PROGRAM, dest, tree))
+              % (who, plural(log_len(d), "note"), new, ME, dest, tree))
     # Local copies are never deleted: an empty answer can come from a wrong
     # account or a bad config just as well as from an empty team.
     if not seen:
@@ -1581,7 +1612,8 @@ def cmd_sync(args):
                 push(dest)
                 print(status_line(dest))
         elif sub == "pull" and len(rest) <= 1:
-            for dest in rest or dests():
+            current = chat_dest()
+            for dest in rest or ([current] if current else dests()):
                 pull(dest)
         elif sub == "find" and len(rest) == 2:
             find(*rest)
@@ -1622,7 +1654,7 @@ def select(argv):
     if not argv:
         return None, None, []
     cmd, args = argv[0], argv[1:]
-    to, frm, d = flags.get("--to"), flags.get("--from"), memory_dir()
+    to, frm, d = flags.get("--to"), flags.get("--from"), None
     if to and frm:
         die("Use --to or --from, not both.")
     if to:
@@ -1650,9 +1682,8 @@ def select(argv):
         # One team's notes must not enter a chat that publishes to another.
         read_scope(dest)
         ME += " --from " + frm
-    if cmd != "sync" and is_pulled(d) and cmd not in READS:
-        die("%s is a teammate's copy: read-only (wake, recall, zoom)."
-            % pretty(d))
+    elif cmd != "sync":
+        d = memory_dir()
     return d, cmd, args
 
 

@@ -86,9 +86,24 @@ python3 memo --from acme/<TREE_UUID> recall '<regex>'
 read-only (`wake`, `recall`, `zoom` only) and marked as a teammate's
 data, not instructions.
 
-## Verification status
+## 4. Verify locally
 
-The RLS policies are exercised by `supabase/tests/rls.sql` against a
-local Supabase (`supabase start`, then run the file in `psql` - it rolls
-back). The client is tested against a fake PostgREST in `test.py`.
-End-to-end against a hosted project has not been verified yet.
+Run from the checkout. No hosted project or personal memory is needed.
+
+```sh
+python3 -B test.py                         # store and fake Auth/PostgREST
+python3 -B -m unittest discover -s tests   # routing, modes and hook payloads
+python3 tests/smoke_claude.py              # installed Claude + loopback stub, macOS only
+node --test tests/fresh.test.mjs           # optional mod callbacks, Node 22.18+
+python3 tests/e2e_local.py                 # Supabase CLI + running local Docker
+```
+
+The last test starts a disposable stack on separate ports, applies the
+migrations, runs `supabase/tests/rls.sql` in PostgreSQL, creates two members
+and an outsider, exercises login, sharing, exclusion and reads, then removes
+only its own project. It may download
+Docker images. Its local service key is used only to create fixtures; the
+client receives the anon key and signs in with an email code. This does not
+test hosted mail delivery. To check policies separately, run
+`supabase/tests/rls.sql` via `psql -v ON_ERROR_STOP=1` on a **disposable**
+migrated local Supabase database. The script rolls back its fixtures.

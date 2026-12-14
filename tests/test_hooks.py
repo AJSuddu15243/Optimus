@@ -368,6 +368,23 @@ class CoreCase(HookCase):
         self.assertEqual(msg, "")
         self.assertIsNone(self.decision("s1"))         # startup stays undecided
 
+    def test_activation_lists_choices_only_to_user_without_committing(self):
+        os.mkdir(self.mem)
+        self.mirror('acme')
+        self.mirror('beta')
+        self.prompt('setup', '/optimus default to beta')
+        ctx, msg = optimus.handle('start', 'pick', cwd=self.tmp)
+        self.assertIn('folder default: sharing to beta', msg)
+        self.assertIn('acme, beta', msg)
+        self.assertIn('/optimus:exclude', msg)
+        self.assertNotIn('acme, beta', ctx)
+        self.assertIsNone(self.decision('pick'))
+        self.prompt('pick', '/optimus to acme')
+        ctx, msg = optimus.handle('start', 'pick', cwd=self.tmp, source='compact')
+        self.assertIn('sharing', msg)
+        self.assertIn('acme', ctx)
+        self.assertNotIn('beta', msg)
+
     def test_start_without_memory_is_uninitialized(self):
         ctx, msg = self.start("s1", source="startup")
         self.assertEqual(ctx, "")
@@ -446,6 +463,41 @@ class AdapterCase(HookCase):
         self.assertIn("acme",
                       out["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(self.decision("sess-1"), "acme")
+
+    def test_claude_turn_lifecycle(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            memo.cmd_init(self.mem, [])
+
+        def emit(event, **args):
+            proc = self.hook(dict(args, hook_event_name=event, session_id="turn"))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        emit("UserPromptSubmit", prompt="first task")
+        stop = emit("Stop", stop_hook_active=False)
+        self.assertEqual(stop["decision"], "block")
+        self.assertIn("--chat turn", stop["reason"])
+        self.assertEqual(emit("Stop"), {})
+        emit("UserPromptSubmit", prompt="second task")
+        self.assertEqual(emit("Stop", stop_hook_active=True), {})
+        emit("UserPromptSubmit", prompt="third task")
+        self.assertEqual(emit("SessionEnd"), {})
+
+    def test_namespaced_controls_and_background_report(self):
+        self.mirror("acme")
+        def submit(text):
+            proc = self.hook({"hook_event_name": "UserPromptSubmit",
+                              "session_id": "named", "prompt": text})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        submit("/optimus:optimus to acme")
+        self.assertEqual(self.decision("named"), "acme")
+        submit("<task-notification>\n/optimus:exclude\n</task-notification>")
+        self.assertEqual(self.decision("named"), "acme")
+        self.assertIn("lite", submit("/optimus:optimus lite")["systemMessage"])
+        submit("/optimus:exclude")
+        self.assertEqual(self.decision("named"), "-")
 
     def test_posttooluse_completed_nudge_only(self):
         base = {"hook_event_name": "PostToolUse", "session_id": "sess-2",

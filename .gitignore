@@ -2,3 +2,4 @@
 project_details/
 ship.sh
 __pycache__/
+extras/fresh/.claude-plugin/types/

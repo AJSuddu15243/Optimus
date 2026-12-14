@@ -32,8 +32,8 @@ create function private.is_member(t uuid) returns boolean language sql stable se
   select exists (select 1 from public.members m where m.team_id = t and m.user_id = (select auth.uid())) $$;
 revoke all on schema private from public, anon;
 grant usage on schema private to authenticated;
-revoke execute on all functions in schema private from public, anon;
-grant execute on all functions in schema private to authenticated;
+revoke execute on function private.is_member(uuid) from public, anon;
+grant execute on function private.is_member(uuid) to authenticated;
 
 -- Supabase grants ALL (TRUNCATE included, which RLS does not cover). Revoke it, then grant the minimum.
 -- Column-level INSERT: clients cannot set owner, owner_email or created_at.

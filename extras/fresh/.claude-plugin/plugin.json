@@ -1,0 +1,6 @@
+{
+  "name": "optimus-fresh",
+  "version": "0.1.0",
+  "author": {"name": "AJSuddu15243"},
+  "description": "Experimental interactive mode: clear working context after each successful main answer. Requires Optimus for memory reload."
+}

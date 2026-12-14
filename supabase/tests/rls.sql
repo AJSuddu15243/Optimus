@@ -31,36 +31,58 @@ select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, d
 select pg_temp.want((select owner_email from public.trees where id = '00000000-0000-0000-0000-0000000000a1'),
   'a@acme.test', 'owner_email comes from the JWT');
 
+-- push_once retries tree registration on every push, with return=minimal.
+select pg_temp.want(pg_temp.try($$insert into public.trees (id, team_id, device) values
+  ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000f1', 'changed')
+  on conflict (id) do nothing$$), 'ok', 'tree registration is retryable');
+select pg_temp.want((select device from public.trees where id = '00000000-0000-0000-0000-0000000000a1'),
+  'laptop', 'retry cannot change the device');
+select pg_temp.want(pg_temp.try($$insert into public.trees (id, team_id, device, owner) values
+  (gen_random_uuid(), '00000000-0000-0000-0000-0000000000f1', 'x', auth.uid())$$), '42501', 'owner not settable');
+select pg_temp.want(pg_temp.try($$insert into public.members (team_id, user_id, email) values
+  ('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-00000000000c', 'x@outside.test')$$),
+  '42501', 'even an admin cannot add members through the client');
+
 -- §5.2: published rows are immutable; a resend is ignored, not an error.
 select pg_temp.want(pg_temp.try($$update public.nodes set text = 'rewritten'$$), '42501', 'update denied');
 select pg_temp.want(pg_temp.try($$delete from public.nodes$$), '42501', 'delete denied');
 select pg_temp.want(pg_temp.try($$truncate public.nodes$$), '42501', 'truncate denied');
+-- send requests resolution=ignore-duplicates,return=representation and uses
+-- the returned offsets to decide which records need to be read back.
+with sent as (
+  insert into public.nodes (tree_id, size, lo, date, text) values
+    ('00000000-0000-0000-0000-0000000000a1', 1, 0, '2026-11-13', 'other text'),
+    ('00000000-0000-0000-0000-0000000000a1', 1, 1, '2026-11-13', 'second shared note')
+  on conflict (tree_id, size, lo) do nothing returning *
+)
+select pg_temp.want(array_agg(lo), array[1::bigint], 'batch returns only new offsets') from sent;
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
-  ('00000000-0000-0000-0000-0000000000a1', 1, 0, '2026-11-13', 'other text') on conflict do nothing$$), 'ok', 'duplicate insert ignored');
-select pg_temp.want((select text from public.nodes where lo = 0 and size = 1), 'first shared note', 'duplicate did not overwrite');
+  ('00000000-0000-0000-0000-0000000000a1', 2, 0, null, 'summary')
+  on conflict (tree_id, size, lo) do nothing returning *$$), 'ok', 'owner publishes a summary');
+select pg_temp.want((select text from public.nodes where tree_id = '00000000-0000-0000-0000-0000000000a1' and lo = 0 and size = 1), 'first shared note', 'duplicate did not overwrite');
 
 -- §5.4: column grants and row checks.
 select pg_temp.want(pg_temp.try($$insert into public.trees (id, team_id, device, owner_email) values
   (gen_random_uuid(), '00000000-0000-0000-0000-0000000000f1', 'x', 'forged@acme.test')$$), '42501', 'owner_email not settable');
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text, created_at) values
-  ('00000000-0000-0000-0000-0000000000a1', 1, 1, '2026-11-13', 'x', now())$$), '42501', 'created_at not settable');
+  ('00000000-0000-0000-0000-0000000000a1', 1, 2, '2026-11-13', 'x', now())$$), '42501', 'created_at not settable');
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
-  ('00000000-0000-0000-0000-0000000000a1', 1, 1, '2026-11-13', E'two\nlines')$$), '23514', 'newline rejected');
+  ('00000000-0000-0000-0000-0000000000a1', 1, 2, '2026-11-13', E'two\nlines')$$), '23514', 'newline rejected');
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
-  ('00000000-0000-0000-0000-0000000000a1', 1, 1, '2026-11-13', repeat('x', 281))$$), '23514', '281 bytes rejected');
+  ('00000000-0000-0000-0000-0000000000a1', 1, 2, '2026-11-13', repeat('x', 281))$$), '23514', '281 bytes rejected');
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
   ('00000000-0000-0000-0000-0000000000a1', 4, 2, null, 'unaligned')$$), '23514', 'unaligned lo rejected');
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
-  ('00000000-0000-0000-0000-0000000000a1', 1, 1, null, 'leaf without a date')$$), '23514', 'leaf without date rejected');
+  ('00000000-0000-0000-0000-0000000000a1', 1, 2, null, 'leaf without a date')$$), '23514', 'leaf without date rejected');
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
   ('00000000-0000-0000-0000-0000000000a1', 2, 0, '2026-11-13', 'summary with a date')$$), '23514', 'summary with date rejected');
 reset role;
 
 -- B, a teammate: reads A's tree, cannot write into it.
 select pg_temp.become('00000000-0000-0000-0000-00000000000b', 'b@acme.test');
-select pg_temp.want(pg_temp.rows('select * from public.nodes'), 1::bigint, 'teammate reads the team');
+select pg_temp.want(pg_temp.rows('select * from public.nodes'), 3::bigint, 'teammate reads both leaves and summary');
 select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
-  ('00000000-0000-0000-0000-0000000000a1', 1, 1, '2026-11-13', 'B writes into A')$$), '42501', 'teammate cannot write into another tree');
+  ('00000000-0000-0000-0000-0000000000a1', 1, 2, '2026-11-13', 'B writes into A')$$), '42501', 'teammate cannot write into another tree');
 select pg_temp.want(pg_temp.try($$insert into public.trees (id, team_id, device) values
   ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000f1', 'desktop')$$), 'ok', 'teammate registers own tree');
 reset role;
@@ -70,6 +92,10 @@ select pg_temp.become('00000000-0000-0000-0000-00000000000c', 'x@outside.test');
 select pg_temp.want(pg_temp.rows('select * from public.nodes'), 0::bigint, 'outsider reads no nodes');
 select pg_temp.want(pg_temp.rows('select * from public.trees'), 0::bigint, 'outsider reads no trees');
 select pg_temp.want(pg_temp.rows('select * from public.members'), 0::bigint, 'outsider reads no members');
+select pg_temp.want(pg_temp.rows('select * from public.teams'), 0::bigint, 'outsider reads no teams');
+select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, date, text) values
+  ('00000000-0000-0000-0000-0000000000a1', 1, 2, '2026-11-13', 'intruder')
+  on conflict (tree_id, size, lo) do nothing returning *$$), '42501', 'outsider cannot append by tree id');
 select pg_temp.want(pg_temp.try($$insert into public.trees (id, team_id, device) values
   (gen_random_uuid(), '00000000-0000-0000-0000-0000000000f1', 'intruder')$$), '42501', 'outsider cannot add a tree to the team');
 reset role;

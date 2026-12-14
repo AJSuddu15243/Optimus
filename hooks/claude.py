@@ -24,7 +24,10 @@ def _reply(ctx, msg, event):
     out = {}
     if msg:
         out["systemMessage"] = msg
-    if ctx and event in _CONTEXT_EVENTS:
+    if ctx and event == "Stop":
+        # A Stop block is a single model continuation, not a user warning.
+        out.update(decision="block", reason=ctx)
+    elif ctx and event in _CONTEXT_EVENTS:
         out["hookSpecificOutput"] = {"hookEventName": event,
                                      "additionalContext": ctx}
     print(json.dumps(out))
@@ -58,7 +61,9 @@ def main():
         core = "prompt"
     elif event == "PreCompact":
         core = "compact"
-    elif event in ("Stop", "SessionEnd"):
+    elif event == "SessionEnd":
+        core = "end"
+    elif event == "Stop":
         core = "stop"
     elif event == "PostToolUse":
         resp = payload.get("tool_response")
@@ -117,6 +122,9 @@ def main():
             print(json.dumps({"continue": False, "stopReason": _FATAL,
                               "systemMessage": _FATAL}))
             return 0
+    if event == "Stop" and payload.get("stop_hook_active"):
+        # Still flush and consume the turn marker, but never chain Stop blocks.
+        ctx = ""
     _reply(ctx, msg, event)
     return 0
 
