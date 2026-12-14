@@ -1,0 +1,16 @@
+{
+  "name": "optimus-local",
+  "owner": {"name": "AJSuddu15243"},
+  "plugins": [
+    {
+      "name": "optimus",
+      "source": "./",
+      "description": "Local-first OptMem memories with opt-in team sharing"
+    },
+    {
+      "name": "optimus-fresh",
+      "source": "./extras/fresh",
+      "description": "Optional experimental context clearing after each answer"
+    }
+  ]
+}

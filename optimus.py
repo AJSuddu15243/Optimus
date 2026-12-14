@@ -60,6 +60,18 @@ def _modes():
             sessions if isinstance(sessions, dict) else {})
 
 
+def default_mode():
+    return _modes()[0]
+
+
+def set_default_mode(mode):
+    """Set the wizard default without changing an active session's override."""
+    if mode not in MODES:
+        raise ValueError('invalid memory mode')
+    with memo.locked(_chats(), '.routing'):
+        _set_mode(None, mode, persistent=True)
+
+
 def _mode(session):
     default, sessions = _modes()
     mode = sessions.get(session)

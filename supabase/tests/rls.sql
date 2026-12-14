@@ -118,4 +118,75 @@ select pg_temp.want(pg_temp.try($$insert into public.nodes (tree_id, size, lo, d
 select pg_temp.want(pg_temp.rows('select * from public.nodes'), 0::bigint, 'removed member reads nothing');
 reset role;
 
+-- Invitation RPCs and optional before-user-created signup gate.
+set local role anon;
+select pg_temp.want(pg_temp.try($$select public.optimus_invite('00000000-0000-0000-0000-0000000000f1', 'x@outside.test')$$),
+  '42501', 'anon cannot invite');
+select pg_temp.want(pg_temp.try($$select public.optimus_join('00000000-0000-0000-0000-0000000000f1')$$),
+  '42501', 'anon cannot join');
+select pg_temp.want(pg_temp.try($$select public.optimus_before_user_created('{}')$$), '42501', 'anon cannot probe signup gate');
+reset role;
+
+select pg_temp.become('00000000-0000-0000-0000-00000000000a', 'a@acme.test');
+select pg_temp.want(public.optimus_join('00000000-0000-0000-0000-0000000000f1'), 'admin', 'existing admin retains role');
+select pg_temp.want(pg_temp.try($$select public.optimus_invite('00000000-0000-0000-0000-0000000000f2', 'x@outside.test')$$),
+  '42501', 'admin authority is team specific');
+select pg_temp.want(pg_temp.try($$select public.optimus_invite('00000000-0000-0000-0000-0000000000f1', ' ')$$),
+  '22023', 'blank invite rejected');
+select public.optimus_invite('00000000-0000-0000-0000-0000000000f1', ' X@Outside.Test ');
+select pg_temp.want(pg_temp.try('select * from private.team_invites'), '42501', 'admin cannot list invitations');
+select pg_temp.want(pg_temp.try('delete from private.team_invites'), '42501', 'admin cannot directly modify invitations');
+select pg_temp.want(pg_temp.try($$select public.optimus_before_user_created('{}')$$), '42501', 'clients cannot probe signup gate');
+reset role;
+
+-- Supabase's postgres role cannot SET ROLE to the Auth service. Check the
+-- grant here and exercise the real service via tests/e2e_local.py.
+select pg_temp.want(has_function_privilege('supabase_auth_admin',
+  'public.optimus_before_user_created(jsonb)', 'EXECUTE'), true, 'Auth can invoke signup gate');
+select pg_temp.want(public.optimus_before_user_created('{"user":{"email":"X@outside.test"}}'), '{}'::jsonb, 'invited signup allowed');
+select pg_temp.want(public.optimus_before_user_created('{"user":{"email":"other@outside.test"}}') #>> '{error,http_code}',
+  '403'::text, 'uninvited signup rejected');
+select pg_temp.want(public.optimus_before_user_created('{"user":{}}') #>> '{error,http_code}', '403'::text, 'no email rejected');
+reset role;
+
+update auth.users set email_confirmed_at = now() where id = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.become('00000000-0000-0000-0000-00000000000b', 'x@outside.test');
+select pg_temp.want(pg_temp.try($$select public.optimus_join('00000000-0000-0000-0000-0000000000f1')$$),
+  '42501', 'matching JWT cannot substitute for a matching verified Auth address');
+reset role;
+select pg_temp.become('00000000-0000-0000-0000-00000000000c', 'x@outside.test');
+select pg_temp.want(pg_temp.try($$select public.optimus_join('00000000-0000-0000-0000-0000000000f1')$$),
+  '42501', 'unverified address rejected');
+reset role;
+
+update auth.users set email_confirmed_at = now() where id = '00000000-0000-0000-0000-00000000000c';
+update private.team_invites set expires_at = now() where team_id = '00000000-0000-0000-0000-0000000000f1';
+select pg_temp.want(public.optimus_before_user_created('{"user":{"email":"x@outside.test"}}') #>> '{error,http_code}',
+  '403'::text, 'expired invitation cannot authorize signup');
+reset role;
+select pg_temp.become('00000000-0000-0000-0000-00000000000c', 'x@outside.test');
+select pg_temp.want(pg_temp.try($$select public.optimus_join('00000000-0000-0000-0000-0000000000f1')$$),
+  '42501', 'expired invitation rejected');
+reset role;
+
+select pg_temp.become('00000000-0000-0000-0000-00000000000a', 'a@acme.test');
+select public.optimus_invite('00000000-0000-0000-0000-0000000000f1', 'x@outside.test');
+reset role;
+select pg_temp.become('00000000-0000-0000-0000-00000000000c', 'stale@outside.test');
+select pg_temp.want(pg_temp.try($$select public.optimus_join('00000000-0000-0000-0000-0000000000f2')$$),
+  '42501', 'invitation is team specific');
+select pg_temp.want(public.optimus_join('00000000-0000-0000-0000-0000000000f1'), 'member', 'renewed invite grants membership');
+select pg_temp.want(public.optimus_join('00000000-0000-0000-0000-0000000000f1'), 'member', 'join is retryable');
+select pg_temp.want((select email from public.members where user_id = auth.uid()), 'x@outside.test', 'member email from Auth');
+select pg_temp.want(pg_temp.rows('select * from public.nodes'), 3::bigint, 'joined member can read team data');
+select pg_temp.want(pg_temp.try($$select public.optimus_invite('00000000-0000-0000-0000-0000000000f1', 'other@outside.test')$$),
+  '42501', 'ordinary member cannot invite');
+reset role;
+
+delete from public.members where user_id = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.become('00000000-0000-0000-0000-00000000000c', 'x@outside.test');
+select pg_temp.want(pg_temp.try($$select public.optimus_join('00000000-0000-0000-0000-0000000000f1')$$),
+  '42501', 'consumed invitation cannot be replayed after removal');
+reset role;
+
 rollback;

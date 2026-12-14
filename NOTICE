@@ -1,0 +1,10 @@
+The MIT grant in LICENSE covers only Ananth Jayakrishnan's original Optimus
+contributions. It does not relicense material from Victor Taelin and the
+other contributors to OptMem, including the inherited parts of memo,
+test.py, install.sh, WINDOWS.md and .gitignore.
+
+Upstream source: https://github.com/VictorTaelin/OptMem/tree/1fb164cf39028047781f72ac3bb1e5a691c1dcb0
+
+That revision contains no license grant. The upstream authors retain their
+rights. Obtain any necessary permissions from them before redistributing
+or otherwise using their material beyond what applicable law permits.

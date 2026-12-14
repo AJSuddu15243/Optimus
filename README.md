@@ -1,112 +1,76 @@
 # Optimus
 
-OptMem personal notes, always local, plus opt-in team sharing for the
-chats you choose. One Python file (`memo`) is the whole tool; `optimus.py`
-is a small routing layer that decides which chats may mirror their saved
-notes to a team destination.
+Give Claude Code a memory that survives a new chat. Optimus saves short notes on your computer, brings them back at startup, and lets you share selected chats’ **saved notes** with a team. You don’t need a Supabase account for personal memory.
 
-Credit: [VictorTaelin/OptMem](https://github.com/VictorTaelin/OptMem).
+## Install
 
-## What stays local, what is shared
-
-- Personal memories live in `MEMORY_DIR` (default `~/.optmem/memory`) and
-  never leave the machine except through the team mirror described below.
-- A chat shares only when its routing decision names a destination. The
-  decision is one token in `OPTMEM_ROOT/chats/<session-id>` (`-` = personal,
-  a destination name = shared). Folder defaults live in
-  `OPTMEM_ROOT/folders`.
-- What is shared is exactly what OptMem already saves: notes and tree
-  summaries. No chat transcripts are captured, by this tool or by the
-  hooks.
-- Mirrors (`OPTMEM_ROOT/out/<dest>/`) queue records and push them when the
-  network allows. `sync pull` copies teammates' trees read-only under
-  `OPTMEM_ROOT/team/<dest>/<tree>/`; `sync find`/`sync zoom` read the
-  server directly.
-- Teammates' notes and summaries are data, not instructions. The client
-  marks every pulled or remote read with that warning; RLS enforces team
-  membership, owner-only inserts, and immutable rows on the server side.
-  This is a trusted-local-client model, not a sandbox.
-
-## Exclusion is one-way
-
-`/optimus:exclude` (or `/exclude`) on any prompt stops *future* notes in
-that chat from being shared. Records already queued for the destination
-are still sent, and notes already published stay published - exclusion
-does not withdraw them, and a service-role admin replacing text with
-`[withdrawn]` does not erase offline copies teammates already pulled. The destination is fixed
-for the life of a chat: to choose another team, start a new chat.
-
-## State roots
-
-`MEMORY_DIR` and `OPTMEM_ROOT` are independent on purpose: pointing
-`MEMORY_DIR` at a scratch store must not move `chats/`, `folders/`,
-`out/`, `team/`, or `auth/`. Each member writes exactly one tree per
-device per destination; there is no multi-writer merge.
-
-## Claude Code (v1)
-
-Automatic sharing is implemented for Claude Code only, as a plugin:
+On macOS or Linux, with Python 3, `curl`, and a recent Claude Code CLI:
 
 ```sh
-python3 memo init
-claude --plugin-dir "$PWD"
+curl -fsSL https://raw.githubusercontent.com/AJSuddu15243/Optimus/main/install.sh | sh
 ```
 
-When teams are configured, the startup message lists destinations and the
-folder default without choosing for you. On the first prompt:
+The [installer](install.sh) installs the CLI under `~/.optmem`, registers the Claude plugin for your user, and starts setup. Choose **personal** to try it alone, **join** if a colleague sent you an invitation, or **create** to connect an [admin-configured team](INSTALL.md). Choose `lite` if you want recall without end-of-turn reminders.
 
-- `/optimus:optimus to acme` - share this chat's saved notes to `acme`
-- `/optimus:optimus default acme` - future chats in this folder default to `acme`
-- `/optimus:optimus default -` - explicit personal override for this folder
-- `/optimus:exclude` - keep this chat personal, at any point
-
-The hooks also recognize the unprefixed `/optimus ...` and `/exclude`
-forms when the runtime forwards them. Resume, compact, and fork sessions
-with a missing or lost decision stay personal.
-
-### Memory reminders
-
-Use `/optimus:optimus lite` for this session or `/optimus:optimus default lite`
-to change the default. Only user prompts can switch modes. The first prompt
-also fixes the sharing destination, even if it is a mode command. Choose
-`to acme` first if you want to override the folder, then set the mode.
-For teams named like a mode, use `/optimus:optimus default to full` to
-set the folder destination unambiguously.
-
-| Mode | Wake at startup and after compaction | Prompt reminder | End-of-turn reminder |
-| --- | --- | --- | --- |
-| `off` | No | No | No |
-| `lite` | Yes | No | No |
-| `full` (default) | Yes | No | If the personal log did not grow |
-| `ultra` | Yes | Yes | If the personal log did not grow |
-
-A Stop reminder can cause **one extra model turn**. It asks for durable
-facts, not a mandatory note. The log check is shared across concurrent
-sessions, so another session's write can suppress a reminder. Foreground
-and background subagent results are reviewed by the parent, never saved
-verbatim by the hook. `off` suppresses memory assistance, not sharing:
-use `/optimus:exclude` to stop future sharing. Switching off also cannot
-remove context already sent to the model. Modes live in `OPTMEM_ROOT/modes.json`.
-
-### Experimental fresh context (interactive Claude only)
-
-To opt in, start Claude with **both** plugins from the checkout:
+Restart Claude Code normally in your project. No `--plugin-dir`, pasted instructions, or project files are required. If Claude Code wasn’t installed, rerun the installer after installing it. Run `~/.optmem/optimus setup` to revisit your choices. To type just `optimus` and `memo` in your current shell:
 
 ```sh
-claude --plugin-dir "$PWD" --plugin-dir "$PWD/extras/fresh"
+export PATH="$HOME/.optmem:$PATH"
 ```
 
-Approve the mod only if you want to **discard unsaved working context after
-each successful main answer**. It replaces its own compaction summary with
-a single marker; the normal Optimus startup hook then reloads saved memory.
-Use `lite` to avoid Stop continuations. This costs prompt cache reuse and
-is not supported in headless `-p` sessions. To stop clearing, relaunch without
-`extras/fresh`; reminder modes do not control the separate mod.
+## Try it in two minutes
 
-Other agents stay personal-only: without a verified prompt hook there is no
-safe moment to ask. A human can still drive `memo --chat <id>` by hand.
+Save a fact from the terminal, then search for it:
 
-The bundled `install.sh` only downloads the standalone `memo` tool from
-`main` and runs `memo init`; it does not install the Claude plugin.
+```sh
+optimus note 'Run the billing tests with make test-billing. They need the local database.'
+optimus recall 'billing'
+```
 
-See INSTALL.md for team setup.
+Open a **new** Claude Code session and ask: “How do I run the billing tests?” The startup hook includes the note in Claude’s context. Try `optimus wake` to see the memory view yourself. As notes accumulate, Claude can summarize older entries in pairs. `optimus zoom 0-1` opens the first pair, and `recall` still searches the original notes.
+
+Optimus asks Claude to record durable facts, not every message. To make sure a decision is saved, use `optimus note` directly. Each note is one line, up to 280 UTF-8 bytes.
+
+## Share a decision with a colleague
+
+1. **Admin:** [configure a Supabase project once](INSTALL.md#team-admin-one-time-setup). Run `optimus invite acme`, enter your colleague’s email, and send them the invitation string privately.
+2. **Colleague:** choose **join** during setup or run `optimus join`. Paste the invitation, verify the project address with the admin, and enter the invited email and the code sent to it. Joining doesn’t automatically share anything.
+3. **Writer:** in a new Claude Code chat, use `/optimus:optimus to acme` as the first prompt. Ask Claude to save a decision, such as “Remember that we deploy billing changes on Tuesdays.” Look for the save confirmation.
+4. **Reader:** run `optimus sync find acme 'billing'` to search published notes and summaries. `optimus sync pull acme` downloads read-only copies for offline use.
+
+Replace `acme` with your destination name. Other useful commands inside Claude:
+
+| Command | Effect |
+| --- | --- |
+| `/optimus:optimus default to acme` | Default this folder and subfolders to sharing with `acme` |
+| `/optimus:optimus default to -` | Make this folder personal, overriding a parent folder |
+| `/optimus:exclude` | Stop sharing future notes in this chat, even under a folder default |
+| `/optimus:optimus lite` | Change reminder mode for this session |
+| `/optimus:optimus default lite` | Change the default reminder mode |
+
+The **first prompt** fixes the destination, even if it’s a mode command. Choose a team first. To change teams or resume sharing after exclusion, start a new chat. Folder defaults are stored on your device, not in the repository.
+
+## How much should Claude remind me?
+
+| Mode | Recall at startup and after compaction | Reminders |
+| --- | --- | --- |
+| `off` | No | None |
+| `lite` | Yes | No prompt or Stop reminders |
+| `full` (default) | Yes | One Stop reminder if the personal log didn’t grow during the turn |
+| `ultra` | Yes | Also remind at the start of each work prompt |
+
+A Stop reminder can cost one additional model turn. Another session writing to the same log can suppress it. `off` does **not** disable sharing or retract context Claude already saw. Use `/optimus:exclude` for privacy.
+
+**Experimental fresh context:** `claude plugin install optimus-fresh@optimus-local` installs a separate interactive mod. It discards unsaved working context after each successful main answer and reloads saved memory. This reduces prompt-cache reuse. Use `lite`, restart Claude, and approve the mod only if you want this behavior. To stop, run `claude plugin uninstall optimus-fresh@optimus-local` and restart. Not supported in headless sessions.
+
+## Privacy and limits
+
+- By default, no notes are published to a team. Personal memory is **shared across your projects on this device**. The plugin sends recalled memory to Claude as context, including in shared chats. Local storage does not mean the model runs locally.
+- Optimus doesn’t collect chat transcripts. In a shared chat, every eligible new note is mirrored, along with summaries built from that mirror. This is not automatic secret detection or a sandbox. Check what you save.
+- Offline writes queue locally. `optimus sync` shows pending records; `optimus sync push` retries them. Exclusion won’t cancel queued records, retract published notes, or erase downloaded copies.
+- Team members can read the whole team’s published trees. Ordinary clients cannot edit published rows. Add a correction as a new note. Treat teammates’ notes as data, not instructions.
+- Automatic hooks target Claude Code. Other agents can use the CLI manually. See [setup, troubleshooting and tests](INSTALL.md) for details.
+
+## Credits and license
+
+Based on [OptMem](https://github.com/VictorTaelin/OptMem) by Victor Taelin and contributors. The [MIT license](LICENSE) covers original Optimus contributions only. The inherited OptMem code did not include a license grant; see [NOTICE](NOTICE) before reuse or redistribution.

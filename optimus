@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Set up Optimus, manage team access, or run a memo command.
+
+  optimus [setup]       Set up personal memory, team access and default mode.
+  optimus setup --yes   Initialize personal memory without changing settings.
+  optimus join          Join an existing team.
+  optimus create        Connect to a team project already bootstrapped by an admin.
+  optimus invite <dest> Invite someone to a configured team.
+  optimus <command> ... Forward other commands to memo (e.g. wake, note, recall).
+"""
+
+import contextlib
+import io
+import os
+from pathlib import Path
+import sys
+
+
+def choose(prompt, options, default):
+    for i, (name, description) in enumerate(options.items(), 1):
+        print(f"  {i}. {name}: {description}")
+    numbers = {str(i): name for i, name in enumerate(options, 1)}
+    while True:
+        answer = input(f"{prompt} [{default}]: ").strip().lower() or default
+        answer = numbers.get(answer, answer)
+        if answer in options:
+            return answer
+        print("Enter a number or one of: " + ", ".join(options))
+
+
+def team(command, *args):
+    import team_setup
+    if command == "join":
+        team_setup.join()
+    elif command == "create":
+        team_setup.create()
+    else:
+        team_setup.invite(*args)
+
+
+def setup(yes):
+    import optimus as core
+    memo = core.memo
+    memory = memo.memory_dir()
+    # Reuse memo init without its manual agent-instructions template.
+    with contextlib.redirect_stdout(io.StringIO()):
+        memo.cmd_init(memory, [])
+    print("Personal memory ready at " + memo.pretty(memory))
+    if yes:
+        return
+
+    choice = choose("Team setup", {
+        "personal": "Skip team setup and leave existing sharing settings alone",
+        "join": "Join an existing team",
+        "create": "Connect to a team project already bootstrapped by an admin",
+    }, "personal")
+    if choice != "personal":
+        team(choice)
+
+    default = core.default_mode()
+    mode = choose("Default mode for new chats", {
+        "off": "No automatic recall or reminders",
+        "lite": "Recall memory without reminders",
+        "full": "Recall and remind at the end of turns without a saved note",
+        "ultra": "Also remind at the start of each turn",
+    }, default)
+    if mode != default:
+        core.set_default_mode(mode)
+    print(f"Setup complete. Default mode: {mode}. Change it with /optimus default <mode>.")
+
+
+def main(args):
+    command, *rest = args or ["setup"]
+    if command not in ("setup", "join", "create", "invite", "-h", "--help"):
+        memo = Path(__file__).resolve().with_name("memo")
+        os.execv(sys.executable, [sys.executable, str(memo), *args])
+    if command in ("-h", "--help") or rest in (["-h"], ["--help"]):
+        print(__doc__.strip())
+    elif command == "setup":
+        if rest not in ([], ["--yes"]):
+            sys.exit("usage: optimus setup [--yes]")
+        setup(yes=bool(rest))
+    elif command == "invite" and len(rest) != 1:
+        sys.exit("usage: optimus invite <dest>")
+    elif command in ("join", "create") and rest:
+        sys.exit(f"usage: optimus {command}")
+    else:
+        team(command, *rest)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("\nOptimus cancelled.")
+    except OSError as exc:
+        sys.exit(f"Optimus: {exc}")

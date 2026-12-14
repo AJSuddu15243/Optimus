@@ -222,8 +222,8 @@ enabled = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
-# If enabled, users need to confirm their email address before signing in.
-enable_confirmations = false
+# Joining a team requires a verified email, including for new accounts.
+enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = false
 # If enabled, users will need to provide their current password to change their password, unless
@@ -281,9 +281,11 @@ max_frequency = "5s"
 # inactivity_timeout = "8h"
 
 # This hook runs before a new user is created and allows developers to reject the request based on the incoming user object.
+# After bootstrapping the first admin, enable this hook BEFORE allowing
+# new email accounts. See INSTALL.md. Signups are disabled by default.
 # [auth.hook.before_user_created]
 # enabled = true
-# uri = "pg-functions://postgres/auth/before-user-created-hook"
+# uri = "pg-functions://postgres/public/optimus_before_user_created"
 
 # This hook runs before a token is issued and allows you to add additional claims based on the authentication method used.
 # [auth.hook.custom_access_token]
@@ -422,8 +424,11 @@ enabled = true
 # and column/key alignment. Set to "null" to emit raw, unformatted SQL.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}"
 
-# memo sync login reads a code, not a link: the Magic Link email must carry {{ .Token }}.
-# On a hosted project, set the same in Authentication > Email Templates > Magic Link.
+# Both new and returning users need a code, not a link.
+[auth.email.template.confirmation]
+subject = "Your Optimus sign-in code"
+content_path = "./supabase/templates/magic_link.html"
+
 [auth.email.template.magic_link]
 subject = "Your Optimus sign-in code"
 content_path = "./supabase/templates/magic_link.html"
